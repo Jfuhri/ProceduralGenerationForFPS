@@ -1,5 +1,6 @@
 using UnityEngine;
 using System.Collections.Generic;
+using System.Linq;
 
 [ExecuteInEditMode]
 public class TerrainFollowingRiverGenerator : MonoBehaviour
@@ -12,6 +13,8 @@ public class TerrainFollowingRiverGenerator : MonoBehaviour
     public int maxSteps = 50;
     public float stepLength = 5f;
     public float curvatureStrength = 2f;
+    public int lookAheadSteps = 3; // Number of steps to check ahead for plains avoidance
+    public float avoidanceStrength = 0.3f; // How strongly river steers away from plains
 
     [Header("Width Settings")]
     public float minWidth = 3f;
@@ -25,7 +28,7 @@ public class TerrainFollowingRiverGenerator : MonoBehaviour
     [Header("Smoothing Settings")]
     public int smoothingRadius = 6;
     [Range(0.01f, 5f)]
-    public float smoothingFalloffPercent = 2f; // 1 = linear taper, >1 = steeper, <1 = gentler
+    public float smoothingFalloffPercent = 2f;
 
     [Header("Riverbed Settings")]
     public float riverbedDepth = 0.2f;
@@ -55,7 +58,6 @@ public class TerrainFollowingRiverGenerator : MonoBehaviour
             attempts++;
             float angle = Random.Range(0f, Mathf.PI * 2f);
             Vector3 startPoint = center + new Vector3(Mathf.Cos(angle), 0, Mathf.Sin(angle)) * riverSpawnRadius;
-
             startPoint.y = SampleTerrainHeight(startPoint);
 
             bool tooClose = false;
@@ -96,36 +98,27 @@ public class TerrainFollowingRiverGenerator : MonoBehaviour
 
             Vector3 nextPos = currentPos + direction * Mathf.Min(stepLength, distanceToTarget) + perpendicular * offset;
 
-            // --- Plains avoidance logic ---
-            bool insidePlains = false;
-            int tries = 0;
-
-            if (terrainGenerator != null && terrainGenerator.plainsCenters != null)
+            // --- Plains avoidance with lookahead ---
+            if (terrainGenerator.plainsCenters != null && terrainGenerator.plainsRadii != null)
             {
-                while (tries < 5)
+                Vector3 lookPos = nextPos;
+                for (int la = 0; la < lookAheadSteps; la++)
                 {
-                    insidePlains = false;
-                    for (int i = 0; i < terrainGenerator.plainsCenters.Count; i++)
+                    foreach (var plainsIndex in Enumerable.Range(0, terrainGenerator.plainsCenters.Count))
                     {
-                        float dist = Vector3.Distance(nextPos, terrainGenerator.plainsCenters[i]);
-                        if (dist < terrainGenerator.plainsRadii[i])
+                        Vector3 plainsCenter = terrainGenerator.plainsCenters[plainsIndex];
+                        float plainsRadius = terrainGenerator.plainsRadii[plainsIndex];
+
+                        float dist = Vector2.Distance(new Vector2(lookPos.x, lookPos.z), new Vector2(plainsCenter.x, plainsCenter.z));
+                        if (dist < plainsRadius)
                         {
-                            insidePlains = true;
-                            // Offset away from plains center
-                            Vector3 away = (nextPos - terrainGenerator.plainsCenters[i]).normalized;
-                            nextPos += away * stepLength * 0.5f;
-                            break;
+                            Vector3 away = (lookPos - plainsCenter).normalized;
+                            direction = Vector3.Lerp(direction, away, avoidanceStrength);
+                            nextPos = currentPos + direction * Mathf.Min(stepLength, distanceToTarget);
                         }
                     }
-                    if (!insidePlains) break;
-                    tries++;
+                    lookPos += direction * stepLength;
                 }
-            }
-
-            if (insidePlains)
-            {
-                // Could not find a valid position after several tries, skip this step
-                continue;
             }
 
             float terrainHeight = SampleTerrainHeight(nextPos);
