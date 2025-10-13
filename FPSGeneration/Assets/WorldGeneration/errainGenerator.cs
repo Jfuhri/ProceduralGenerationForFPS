@@ -238,6 +238,40 @@ public class SmoothPlayAreaBarrierTerrain : MonoBehaviour
         if (count > 0) center /= count;
         return center;
     }
+    public float GetHeightAtPoint(Vector3 worldPos)
+    {
+        foreach (Terrain terrain in terrains)
+        {
+            if (terrain == null) continue;
+
+            Vector3 localPos = worldPos - terrain.transform.position;
+            if (localPos.x < 0 || localPos.x > terrain.terrainData.size.x ||
+                localPos.z < 0 || localPos.z > terrain.terrainData.size.z) continue;
+
+            float normalizedX = Mathf.Clamp01(localPos.x / terrain.terrainData.size.x);
+            float normalizedZ = Mathf.Clamp01(localPos.z / terrain.terrainData.size.z);
+
+            return terrain.terrainData.GetInterpolatedHeight(normalizedX, normalizedZ) + terrain.transform.position.y;
+        }
+
+        // If the position is outside all terrains, return the original Y
+        return worldPos.y;
+    }
+
+    /// <summary>
+    /// Optional: returns whether the world position is inside a plains patch.
+    /// </summary>
+    public bool IsInsidePlains(Vector3 worldPos)
+    {
+        for (int i = 0; i < plainsCenters.Count; i++)
+        {
+            Vector2 pos2D = new Vector2(worldPos.x, worldPos.z);
+            Vector2 center2D = new Vector2(plainsCenters[i].x, plainsCenters[i].z);
+            if (Vector2.Distance(pos2D, center2D) <= plainsRadii[i])
+                return true;
+        }
+        return false;
+    }
 
     private void OnDrawGizmosSelected()
     {

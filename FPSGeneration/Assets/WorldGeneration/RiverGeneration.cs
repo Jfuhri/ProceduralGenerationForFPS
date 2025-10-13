@@ -37,7 +37,8 @@ public class TerrainFollowingRiverGenerator : MonoBehaviour
     [Header("Gizmo Settings")]
     public Color riverPathColor = Color.cyan;
 
-    private List<List<Vector3>> riverPaths = new List<List<Vector3>>();
+    public List<List<Vector3>> riverPaths = new List<List<Vector3>>();
+    public List<List<Vector3>> RiverPaths => riverPaths;
 
     [ContextMenu("Generate Rivers")]
     public void GenerateRivers()
