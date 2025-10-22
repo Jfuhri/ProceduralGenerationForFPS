@@ -24,8 +24,8 @@ public class SmoothPlayAreaBarrierTerrain : MonoBehaviour
     [Range(1.5f, 4f)] public float lacunarity = 2f;
 
     [Header("Circular Boundary")]
-    [SerializeField] private float roughnessRadius = 500f;      // Playable area radius
-    [SerializeField] private float edgeBlendDistance = 50f;     // Distance over which heights blend into barrier
+    [SerializeField] private float roughnessRadius = 500f;
+    [SerializeField] private float edgeBlendDistance = 50f;
 
     [Header("Seed")]
     public int seed = 0;
@@ -40,8 +40,8 @@ public class SmoothPlayAreaBarrierTerrain : MonoBehaviour
     public float plainsNoiseStrength = 0.02f;
 
     [Header("Plains Spawn Radius Constraints")]
-    public float minSpawnDistance = 50f;  // Minimum distance from terrain center
-    public float maxSpawnDistance = 400f; // Maximum distance from terrain center
+    public float minSpawnDistance = 50f;
+    public float maxSpawnDistance = 400f;
 
     [Header("Gizmo Settings")]
     public Color gizmoColor = new Color(1, 0, 0, 0.3f);
@@ -53,6 +53,10 @@ public class SmoothPlayAreaBarrierTerrain : MonoBehaviour
 
     public float PlayableRadius => roughnessRadius;
     public float BarrierBlendDistance => edgeBlendDistance;
+
+    // Event broadcast for terrain generation
+    public delegate void TerrainGeneratedHandler(SmoothPlayAreaBarrierTerrain terrain);
+    public static event TerrainGeneratedHandler OnTerrainGenerated;
 
     [ContextMenu("Generate Play Area Terrain")]
     public void GenerateTerrains()
@@ -109,6 +113,9 @@ public class SmoothPlayAreaBarrierTerrain : MonoBehaviour
 
         // Generate plains patches
         GeneratePlainsPatches(center);
+
+        // Broadcast terrain generated event
+        OnTerrainGenerated?.Invoke(this);
     }
 
     private void GeneratePlainsPatches(Vector3 terrainCenter)
@@ -118,7 +125,7 @@ public class SmoothPlayAreaBarrierTerrain : MonoBehaviour
         plainsCenters.Clear();
         plainsRadii.Clear();
 
-        int successful = 0, merged = 0, failed = 0;
+        int successful = 0, relocated = 0, merged = 0, failed = 0;
 
         for (int i = 0; i < numberOfPlainsPatches; i++)
         {
@@ -135,17 +142,52 @@ public class SmoothPlayAreaBarrierTerrain : MonoBehaviour
                 Vector3 candidate = terrainCenter + new Vector3(Mathf.Cos(angle), 0, Mathf.Sin(angle)) * distance;
 
                 bool overlaps = false;
+
                 for (int j = 0; j < plainsCenters.Count; j++)
                 {
-                    if (Vector3.Distance(candidate, plainsCenters[j]) < (radius + plainsRadii[j]))
+                    float dist = Vector3.Distance(candidate, plainsCenters[j]);
+                    if (dist < (radius + plainsRadii[j]))
                     {
                         overlaps = true;
-                        merged++;
-                        candidate = (candidate + plainsCenters[j]) / 2f;
-                        radius = Mathf.Max(radius, plainsRadii[j]);
-                        plainsCenters[j] = candidate;
-                        plainsRadii[j] = radius;
-                        placed = true;
+
+                        // --- Try to Relocate Before Merge ---
+                        bool relocatedSuccessfully = false;
+                        for (int r = 0; r < 5; r++)
+                        {
+                            float newAngle = Random.Range(0f, Mathf.PI * 2f);
+                            float newDistance = Random.Range(minSpawnDistance, Mathf.Min(maxSpawnDistance, roughnessRadius - edgeBlendDistance - radius));
+                            Vector3 newCandidate = terrainCenter + new Vector3(Mathf.Cos(newAngle), 0, Mathf.Sin(newAngle)) * newDistance;
+
+                            if (Vector3.Distance(newCandidate, plainsCenters[j]) >= (radius + plainsRadii[j]))
+                            {
+                                candidate = newCandidate;
+                                relocatedSuccessfully = true;
+                                relocated++;
+                                placed = true;
+                                plainsCenters.Add(candidate);
+                                plainsRadii.Add(radius);
+                                successful++;
+                                break;
+                            }
+                        }
+
+                        // --- If relocation failed, merge instead ---
+                        if (!relocatedSuccessfully)
+                        {
+                            merged++;
+
+                            // Create a midpoint-based merged area
+                            Vector3 mergedCenter = (candidate + plainsCenters[j]) / 2f;
+                            float mergedRadius = Mathf.Max(radius, plainsRadii[j]);
+
+                            // Instead of overwriting, we keep both plains
+                            // so both will later apply their terrain flattening
+                            plainsCenters.Add(mergedCenter);
+                            plainsRadii.Add(mergedRadius);
+
+                            placed = true;
+                        }
+
                         break;
                     }
                 }
@@ -162,7 +204,7 @@ public class SmoothPlayAreaBarrierTerrain : MonoBehaviour
             if (!placed) failed++;
         }
 
-        // Apply plains flattening with subtle noise
+        // --- Apply Plains Flattening (Both regular + merged contribute) ---
         foreach (var terrain in terrains)
         {
             if (terrain == null) continue;
@@ -179,16 +221,20 @@ public class SmoothPlayAreaBarrierTerrain : MonoBehaviour
                 {
                     for (int x = 0; x < res; x++)
                     {
-                        Vector3 worldPos = terrain.transform.position + new Vector3(x * data.size.x / (res - 1), 0, y * data.size.z / (res - 1));
-                        float dist = Vector2.Distance(new Vector2(worldPos.x, worldPos.z), new Vector2(center.x, center.z));
+                        Vector3 worldPos = terrain.transform.position +
+                            new Vector3(x * data.size.x / (res - 1), 0, y * data.size.z / (res - 1));
+                        float dist = Vector2.Distance(new Vector2(worldPos.x, worldPos.z),
+                                                      new Vector2(center.x, center.z));
                         if (dist > radius) continue;
 
                         float t = Mathf.Clamp01(dist / radius);
                         float falloff = Mathf.Pow(1f - t, plainsSmoothing);
 
+                        // Add gentle noise for texture
                         float targetHeight = plainsNoiseStrength * Mathf.PerlinNoise(worldPos.x * 0.1f, worldPos.z * 0.1f);
                         float normalizedHeight = heights[y, x];
 
+                        // Blend the terrain height toward the target plains height
                         heights[y, x] = Mathf.Lerp(normalizedHeight, targetHeight, plainsHeightOffset * falloff);
                     }
                 }
@@ -197,8 +243,9 @@ public class SmoothPlayAreaBarrierTerrain : MonoBehaviour
             data.SetHeights(0, 0, heights);
         }
 
-        Debug.Log($"Plains Generation Complete: Attempted={numberOfPlainsPatches}, Successful={successful}, Merged={merged}, Failed={failed}");
+        Debug.Log($"Plains Generation Complete: Attempted={numberOfPlainsPatches}, Successful={successful}, Relocated={relocated}, Merged={merged}, Failed={failed}");
     }
+
 
     private float GenerateNoise(float x, float y, float scale)
     {
@@ -238,6 +285,7 @@ public class SmoothPlayAreaBarrierTerrain : MonoBehaviour
         if (count > 0) center /= count;
         return center;
     }
+
     public float GetHeightAtPoint(Vector3 worldPos)
     {
         foreach (Terrain terrain in terrains)
@@ -254,13 +302,9 @@ public class SmoothPlayAreaBarrierTerrain : MonoBehaviour
             return terrain.terrainData.GetInterpolatedHeight(normalizedX, normalizedZ) + terrain.transform.position.y;
         }
 
-        // If the position is outside all terrains, return the original Y
         return worldPos.y;
     }
 
-    /// <summary>
-    /// Optional: returns whether the world position is inside a plains patch.
-    /// </summary>
     public bool IsInsidePlains(Vector3 worldPos)
     {
         for (int i = 0; i < plainsCenters.Count; i++)
@@ -283,9 +327,9 @@ public class SmoothPlayAreaBarrierTerrain : MonoBehaviour
         Gizmos.DrawWireSphere(center, roughnessRadius + edgeBlendDistance);
 
         // Plains spawn area
-        Gizmos.color = new Color(0f, 0.5f, 1f, 0.3f); // semi-transparent blue
-        Gizmos.DrawWireSphere(center, minSpawnDistance); // minimum spawn distance
-        Gizmos.DrawWireSphere(center, maxSpawnDistance); // maximum spawn distance
+        Gizmos.color = new Color(0f, 0.5f, 1f, 0.3f);
+        Gizmos.DrawWireSphere(center, minSpawnDistance);
+        Gizmos.DrawWireSphere(center, maxSpawnDistance);
 
         // Plains patches
         if (plainsCenters != null)
@@ -293,7 +337,6 @@ public class SmoothPlayAreaBarrierTerrain : MonoBehaviour
             Gizmos.color = plainsGizmoColor;
             for (int i = 0; i < plainsCenters.Count; i++)
             {
-                // Draw a wire cube to reduce lag while still showing the patch
                 Gizmos.DrawWireCube(plainsCenters[i], new Vector3(plainsRadii[i] * 2, 1, plainsRadii[i] * 2));
             }
         }

@@ -40,6 +40,13 @@ public class TerrainFollowingRiverGenerator : MonoBehaviour
     public List<List<Vector3>> riverPaths = new List<List<Vector3>>();
     public List<List<Vector3>> RiverPaths => riverPaths;
 
+    // Add this at the bottom of your TerrainFollowingRiverGenerator class
+    public List<List<Vector3>> GetRiverPaths()
+    {
+        return riverPaths;
+    }
+
+
     [ContextMenu("Generate Rivers")]
     public void GenerateRivers()
     {
